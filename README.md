@@ -255,8 +255,21 @@ uv run alembic revision --autogenerate -m "message"  # after changing models
 uv run alembic downgrade -1                          # roll back one
 ```
 
-`migrations/env.py` reads `DATABASE_URL`, so the same setting drives the app and
-the migration tooling.
+`migrations/env.py` takes `DATABASE_URL` from the environment, falling back to
+the project's `.env`, so the same setting drives the app and the migration
+tooling whether you run inside Docker or at your own command line.
+
+### Running without Docker
+
+If you'd rather not install Docker, point `DATABASE_URL` at any PostgreSQL you
+can reach — a local install or a hosted one — then:
+
+```bash
+uv run alembic upgrade head
+uv run feedback-bot
+```
+
+Nothing else changes; Docker is a convenience, not a requirement.
 
 ## Operations
 
