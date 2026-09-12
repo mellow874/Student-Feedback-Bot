@@ -99,7 +99,7 @@ uv run feedback-bot                        # start the bot
 
    `MessageContent` is **not** requested — the bot never reads message text.
 3. Invite it with the `bot` and `applications.commands` scopes. The bot prints
-   its own invite URL on startup; the equivalent link is:
+   its invite URL if it is not yet in any server; the link is:
 
    ```
    https://discord.com/api/oauth2/authorize?client_id=<DISCORD_CLIENT_ID>&permissions=117760&scope=bot%20applications.commands
@@ -218,7 +218,7 @@ Without them, placeholder IDs are used and the delivery step logs DM failures
 ## Tests
 
 ```bash
-uv run pytest                    # unit suite: 171 tests, no services required
+uv run pytest                    # unit suite: 183 tests, no services required
 uv run pytest -m "not integration"   # same thing, explicitly
 ```
 

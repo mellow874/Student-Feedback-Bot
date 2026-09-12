@@ -113,6 +113,9 @@ class FeedbackBot(commands.Bot):
             guilds=len(self.guilds),
             timezone=self.settings.timezone,
         )
+        if not self.guilds:
+            # Nothing to do until someone invites it; make that easy to fix.
+            log.warning("bot.not_in_any_guild", invite_url=self.settings.invite_url)
 
     async def on_resumed(self) -> None:
         log.info("bot.resumed")
