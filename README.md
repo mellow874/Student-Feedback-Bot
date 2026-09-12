@@ -218,7 +218,7 @@ Without them, placeholder IDs are used and the delivery step logs DM failures
 ## Tests
 
 ```bash
-uv run pytest                    # unit suite: 183 tests, no services required
+uv run pytest                    # unit suite: 188 tests, no services required
 uv run pytest -m "not integration"   # same thing, explicitly
 ```
 
