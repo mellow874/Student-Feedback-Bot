@@ -33,11 +33,13 @@ def configure_logging(*, level: str = "INFO", json_output: bool = True) -> None:
         else structlog.dev.ConsoleRenderer(colors=sys.stderr.isatty())
     )
 
+    # structlog hands the event dict to stdlib logging; ProcessorFormatter does
+    # the rendering. Putting `renderer` in both chains would encode the event
+    # twice, burying the real payload in an escaped string.
     structlog.configure(
         processors=[
             *shared_processors,
-            structlog.processors.format_exc_info,
-            renderer,
+            structlog.stdlib.ProcessorFormatter.wrap_for_formatter,
         ],
         wrapper_class=structlog.make_filtering_bound_logger(numeric_level),
         logger_factory=structlog.stdlib.LoggerFactory(),
@@ -46,7 +48,11 @@ def configure_logging(*, level: str = "INFO", json_output: bool = True) -> None:
 
     formatter = structlog.stdlib.ProcessorFormatter(
         foreign_pre_chain=shared_processors,
-        processors=[structlog.stdlib.ProcessorFormatter.remove_processors_meta, renderer],
+        processors=[
+            structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+            structlog.processors.format_exc_info,
+            renderer,
+        ],
     )
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(formatter)
