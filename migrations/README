@@ -1,0 +1,5 @@
+Async Alembic environment. The database URL comes from DATABASE_URL.
+
+  alembic upgrade head                     # apply
+  alembic revision --autogenerate -m "..." # after changing models
+  alembic downgrade -1                     # roll back one revision

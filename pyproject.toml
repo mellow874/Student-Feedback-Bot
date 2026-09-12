@@ -1,0 +1,84 @@
+[project]
+name = "melsoft-feedback-bot"
+version = "1.0.0"
+description = "Discord bot that collects student feedback after Melsoft Academy training sessions and reports NPS."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Proprietary" }
+authors = [{ name = "Melsoft Academy", email = "hello@melsoftacademy.com" }]
+dependencies = [
+    "discord.py>=2.4.0,<3.0.0",
+    "SQLAlchemy[asyncio]>=2.0.30,<3.0.0",
+    "asyncpg>=0.29.0",
+    "alembic>=1.13.0",
+    "APScheduler>=3.10.4,<4.0.0",
+    "pydantic>=2.7.0",
+    "pydantic-settings>=2.3.0",
+    "structlog>=24.1.0",
+    "tzdata>=2024.1",
+]
+
+[project.scripts]
+feedback-bot = "feedback_bot.__main__:main"
+feedback-bot-seed = "feedback_bot.seed:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.2.0",
+    "pytest-asyncio>=0.23.7",
+    "pytest-cov>=5.0.0",
+    "ruff>=0.5.0",
+    "mypy>=1.10.0",
+    "greenlet>=3.0.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/feedback_bot"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q --strict-markers"
+markers = [
+    "integration: requires a live PostgreSQL database (set TEST_DATABASE_URL)",
+]
+filterwarnings = ["ignore::DeprecationWarning:audioop"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "C4", "SIM", "RUF", "ASYNC", "PL", "ANN"]
+# PLR0913/PLR0917: slash-command callbacks take one parameter per Discord option.
+ignore = ["ANN401", "PLR0913", "PLR0917", "PLR2004"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ANN", "PLR2004", "S101", "PLC0415"]
+"migrations/*" = ["ANN", "N999", "E501"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+packages = ["feedback_bot"]
+plugins = ["pydantic.mypy"]
+warn_unreachable = true
+disallow_any_generics = true
+
+[[tool.mypy.overrides]]
+module = ["apscheduler.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_defs = false
