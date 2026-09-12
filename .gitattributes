@@ -1,0 +1,4 @@
+# Keep LF in the repository; a CRLF entrypoint.sh breaks the Docker image.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
