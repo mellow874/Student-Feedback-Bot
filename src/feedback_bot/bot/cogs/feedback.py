@@ -9,6 +9,8 @@ from feedback_bot.bot.checks import is_mentor
 from feedback_bot.bot.common import (
     CommandError,
     bot_of,
+    ensure_owns,
+    mentor_restriction,
     respond_embed,
     session_autocomplete,
 )
@@ -41,10 +43,12 @@ async def feedback_recent(
     await interaction.response.defer(ephemeral=True, thinking=True)
 
     async with bot.database.session() as db:
+        restriction = await mentor_restriction(interaction, db)
         if session:
             training = await repo.find_session(db, session)
             if training is None:
                 raise CommandError(f"No session matches `{session}`.")
+            ensure_owns(training, restriction)
         else:
             mentor = await repo.get_mentor_by_discord_id(db, interaction.user.id)
             if mentor is None:

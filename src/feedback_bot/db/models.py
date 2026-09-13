@@ -6,7 +6,7 @@ camelCase field names map one-to-one (``startDate`` -> ``start_date``).
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 from enum import StrEnum
 
 from sqlalchemy import (
@@ -21,6 +21,7 @@ from sqlalchemy import (
     MetaData,
     SmallInteger,
     String,
+    Time,
     UniqueConstraint,
     func,
 )
@@ -47,6 +48,7 @@ class Base(DeclarativeBase):
     type_annotation_map = {  # noqa: RUF012 - SQLAlchemy API
         datetime: DateTime(timezone=True),
         date: Date(),
+        time: Time(),
         int: Integer(),
         str: String(),
         bool: Boolean(),
@@ -163,6 +165,14 @@ class Session(Base):
     __table_args__ = (
         Index("ix_sessions_status_scheduled_end", "status", "scheduled_end"),
         Index("ix_sessions_status_closes_at", "status", "closes_at"),
+        # One session per rule per timeslot: this is what makes materialising
+        # the timetable idempotent, however often the sweep runs. NULLs do not
+        # collide in PostgreSQL, so hand-made sessions are unaffected.
+        UniqueConstraint(
+            "recurring_class_id",
+            "scheduled_end",
+            name="uq_sessions_recurring_class_id_scheduled_end",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -183,6 +193,9 @@ class Session(Base):
         server_default=SessionStatus.SCHEDULED.value,
     )
     anonymous: Mapped[bool] = mapped_column(default=False, server_default="false")
+    recurring_class_id: Mapped[int | None] = mapped_column(
+        ForeignKey("recurring_classes.id", ondelete="SET NULL"), default=None, index=True
+    )
     prompt_message_id: Mapped[int | None] = mapped_column(BigInteger, default=None)
     opened_at: Mapped[datetime | None] = mapped_column(default=None)
     closes_at: Mapped[datetime | None] = mapped_column(default=None)
@@ -192,6 +205,7 @@ class Session(Base):
     module: Mapped[Module] = relationship(back_populates="sessions", lazy="joined")
     mentor: Mapped[Mentor] = relationship(back_populates="sessions", lazy="joined")
     cohort: Mapped[Cohort] = relationship(back_populates="sessions", lazy="joined")
+    recurring_class: Mapped[RecurringClass | None] = relationship(back_populates="sessions")
     responses: Mapped[list[FeedbackResponse]] = relationship(
         back_populates="session", cascade="all, delete-orphan"
     )
@@ -231,3 +245,51 @@ class FeedbackResponse(Base):
 
     def __repr__(self) -> str:
         return f"<FeedbackResponse id={self.id} session_id={self.session_id} rating={self.rating}>"
+
+
+class RecurringClass(Base):
+    """A weekly class on the timetable.
+
+    "2026-cs-jan, Week 1, Mentor A, Mondays 10:00, one hour." The scheduler
+    turns each of these into real sessions shortly before they end, so nobody
+    has to create a session by hand every week.
+    """
+
+    __tablename__ = "recurring_classes"
+    __table_args__ = (
+        UniqueConstraint(
+            "cohort_id",
+            "module_id",
+            "weekday",
+            "start_time",
+            name="uq_recurring_classes_cohort_module_weekday_start",
+        ),
+        CheckConstraint("weekday >= 0 AND weekday <= 6", name="weekday_range"),
+        CheckConstraint("duration_minutes > 0", name="duration_positive"),
+        Index("ix_recurring_classes_active_weekday", "active", "weekday"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(120))
+    cohort_id: Mapped[int] = mapped_column(ForeignKey("cohorts.id", ondelete="CASCADE"), index=True)
+    module_id: Mapped[int] = mapped_column(ForeignKey("modules.id", ondelete="CASCADE"), index=True)
+    mentor_id: Mapped[int] = mapped_column(
+        ForeignKey("mentors.id", ondelete="RESTRICT"), index=True
+    )
+    weekday: Mapped[int] = mapped_column(SmallInteger)  # Monday = 0
+    start_time: Mapped[time]
+    duration_minutes: Mapped[int] = mapped_column(SmallInteger, default=60, server_default="60")
+    anonymous: Mapped[bool] = mapped_column(default=False, server_default="false")
+    active: Mapped[bool] = mapped_column(default=True, server_default="true")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+    cohort: Mapped[Cohort] = relationship(lazy="joined")
+    module: Mapped[Module] = relationship(lazy="joined")
+    mentor: Mapped[Mentor] = relationship(lazy="joined")
+    sessions: Mapped[list[Session]] = relationship(back_populates="recurring_class")
+
+    def __repr__(self) -> str:
+        return (
+            f"<RecurringClass id={self.id} cohort_id={self.cohort_id} "
+            f"weekday={self.weekday} start={self.start_time}>"
+        )

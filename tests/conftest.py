@@ -131,6 +131,7 @@ def make_settings(**overrides) -> SimpleNamespace:
         "timezone": "Africa/Johannesburg",
         "tz": ZoneInfo("Africa/Johannesburg"),
         "scheduler_interval_seconds": 60,
+        "timetable_horizon_hours": 24,
     }
     return SimpleNamespace(**{**values, **overrides})
 

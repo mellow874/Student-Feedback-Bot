@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     min_aggregate_count: Annotated[int, Field(ge=1)] = 3
     timezone: str = "Africa/Johannesburg"
     scheduler_interval_seconds: Annotated[int, Field(ge=10, le=3600)] = 60
+    timetable_horizon_hours: Annotated[int, Field(ge=1, le=24 * 14)] = 24
 
     # --- Logging -------------------------------------------------------------
     log_level: str = "INFO"

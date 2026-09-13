@@ -1,11 +1,16 @@
 """Scheduled triggers.
 
-One interval job does two things every tick:
+One interval job does three things every tick:
 
+* materialise the timetable -- create real sessions for recurring classes that
+  are about to end, so nobody schedules next Monday's class by hand;
 * open the feedback window for SCHEDULED sessions whose ``scheduled_end`` has
   passed (this is the "zero manual effort" path), and
 * close OPEN sessions whose window has elapsed, posting the summary to the
   mentors channel so results land there within minutes.
+
+The order matters: materialising first means a class that ended a minute ago is
+created and opened in the same tick.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from feedback_bot.services.session_service import (
     close_feedback,
     open_feedback,
 )
+from feedback_bot.services.timetable import materialise_timetable
 
 if TYPE_CHECKING:
     from feedback_bot.bot.client import FeedbackBot
@@ -67,6 +73,10 @@ class FeedbackScheduler:
         """Run both lifecycle sweeps; never let one failure stop the job."""
         now = datetime.now(UTC)
         try:
+            await self.materialise_timetable(now)
+        except Exception as exc:
+            log.exception("scheduler.timetable_sweep_failed", error=str(exc))
+        try:
             await self.open_due_sessions(now)
         except Exception as exc:
             log.exception("scheduler.open_sweep_failed", error=str(exc))
@@ -74,6 +84,16 @@ class FeedbackScheduler:
             await self.close_expired_sessions(now)
         except Exception as exc:
             log.exception("scheduler.close_sweep_failed", error=str(exc))
+
+    async def materialise_timetable(self, now: datetime) -> int:
+        """Create sessions for timetabled classes ending soon."""
+        report = await materialise_timetable(
+            self.bot.database,
+            tz=self.bot.settings.tz,
+            horizon_hours=self.bot.settings.timetable_horizon_hours,
+            now=now,
+        )
+        return report.sessions_created
 
     async def open_due_sessions(self, now: datetime) -> int:
         """Open every SCHEDULED session whose end time has passed."""

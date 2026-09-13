@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from collections.abc import Sequence
+from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
 from feedback_bot.analytics.nps import MAX_RATING, MIN_RATING
@@ -94,3 +95,77 @@ def parse_date(raw: str, tz: ZoneInfo) -> datetime:
     except ValueError:
         return parse_datetime(text, tz)
     return naive.replace(tzinfo=tz)
+
+
+WEEKDAY_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_WEEKDAY_ALIASES = {
+    "mon": 0,
+    "monday": 0,
+    "tue": 1,
+    "tues": 1,
+    "tuesday": 1,
+    "wed": 2,
+    "weds": 2,
+    "wednesday": 2,
+    "thu": 3,
+    "thur": 3,
+    "thurs": 3,
+    "thursday": 3,
+    "fri": 4,
+    "friday": 4,
+    "sat": 5,
+    "saturday": 5,
+    "sun": 6,
+    "sunday": 6,
+}
+MAX_DURATION_MINUTES = 12 * 60
+
+
+def parse_weekdays(raw: str) -> tuple[int, ...]:
+    """Parse ``mon,tue,thu`` into Python weekday numbers (Monday = 0).
+
+    Accepts any separator mix of commas and spaces, full or short names, in any
+    case. Duplicates collapse; the result is sorted so Tuesday always follows
+    Monday no matter how it was typed.
+    """
+    tokens = [token for token in raw.replace(",", " ").split() if token]
+    if not tokens:
+        raise ValidationError("Pick at least one day, e.g. `mon,tue,thu`.")
+    days: set[int] = set()
+    for token in tokens:
+        key = token.strip().lower()
+        if key not in _WEEKDAY_ALIASES:
+            raise ValidationError(
+                f"`{token}` isn't a day. Use names like `mon,tue,thu` "
+                "(or `monday, tuesday, thursday`)."
+            )
+        days.add(_WEEKDAY_ALIASES[key])
+    return tuple(sorted(days))
+
+
+def format_weekdays(days: Sequence[int]) -> str:
+    """Render weekday numbers back as ``Mon, Tue, Thu``."""
+    return ", ".join(WEEKDAY_NAMES[day].capitalize() for day in sorted(days))
+
+
+def parse_time_of_day(raw: str) -> time:
+    """Parse ``10:00`` (or ``10:00:30``, or ``10h00``) into a ``time``."""
+    text = raw.strip().replace("h", ":").replace(".", ":")
+    for fmt in ("%H:%M", "%H:%M:%S"):
+        try:
+            return datetime.strptime(text, fmt).time()
+        except ValueError:
+            continue
+    raise ValidationError(f"`{raw}` isn't a valid time of day. Use 24-hour `HH:MM`, e.g. `10:00`.")
+
+
+def parse_duration_minutes(value: int) -> int:
+    """Validate a class length in minutes."""
+    if value <= 0:
+        raise ValidationError("Duration must be at least 1 minute.")
+    if value > MAX_DURATION_MINUTES:
+        hours = MAX_DURATION_MINUTES // 60
+        raise ValidationError(
+            f"Duration must be {MAX_DURATION_MINUTES} minutes or less ({hours}h)."
+        )
+    return value

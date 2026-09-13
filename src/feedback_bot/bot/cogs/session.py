@@ -13,7 +13,9 @@ from feedback_bot.bot.common import (
     CommandError,
     bot_of,
     cohort_autocomplete,
+    ensure_owns,
     mentor_autocomplete,
+    mentor_restriction,
     module_autocomplete,
     open_session_autocomplete,
     respond,
@@ -44,11 +46,12 @@ async def _resolve_target(
     verb: str,
 ) -> Session:
     """Resolve an explicit session reference, or the caller's most recent one."""
+    restriction = await mentor_restriction(interaction, db)
     if reference:
         training = await repo.find_session(db, reference)
         if training is None:
             raise CommandError(f"No session matches `{reference}`.")
-        return training
+        return ensure_owns(training, restriction)
 
     mentor = await repo.get_mentor_by_discord_id(db, interaction.user.id)
     if mentor is None:

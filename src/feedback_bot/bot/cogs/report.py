@@ -9,6 +9,8 @@ from feedback_bot.bot.checks import is_mentor
 from feedback_bot.bot.common import (
     CommandError,
     bot_of,
+    ensure_owns,
+    mentor_restriction,
     respond,
     respond_embed,
     session_autocomplete,
@@ -37,6 +39,7 @@ async def report_session(interaction: discord.Interaction, session: str) -> None
         training = await repo.find_session(db, session)
         if training is None:
             raise CommandError(f"No session matches `{session}`.")
+        ensure_owns(training, await mentor_restriction(interaction, db))
         summary = await summarise_session(
             db, training, min_aggregate_count=bot.settings.min_aggregate_count
         )

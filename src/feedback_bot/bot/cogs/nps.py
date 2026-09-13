@@ -14,7 +14,9 @@ from feedback_bot.bot.common import (
     CommandError,
     bot_of,
     cohort_autocomplete,
+    ensure_owns,
     mentor_autocomplete,
+    mentor_restriction,
     module_autocomplete,
     respond_embed,
     session_autocomplete,
@@ -56,6 +58,7 @@ async def nps_session(interaction: discord.Interaction, session: str) -> None:
         training = await repo.find_session(db, session)
         if training is None:
             raise CommandError(f"No session matches `{session}`.")
+        ensure_owns(training, await mentor_restriction(interaction, db))
         scope = repo.scope_session(training)
     await _reply_with_scope(interaction, scope)
 
@@ -71,7 +74,7 @@ async def nps_cohort(interaction: discord.Interaction, cohort: str) -> None:
         row = await repo.find_cohort(db, cohort)
         if row is None:
             raise CommandError(f"No cohort matches `{cohort}`.")
-        scope = repo.scope_cohort(row)
+        scope = repo.scope_cohort(row, mentor_id=await mentor_restriction(interaction, db))
     await _reply_with_scope(interaction, scope)
 
 
@@ -86,7 +89,7 @@ async def nps_module(interaction: discord.Interaction, module: str) -> None:
         row = await repo.find_module(db, module)
         if row is None:
             raise CommandError(f"No module matches `{module}`.")
-        scope = repo.scope_module(row)
+        scope = repo.scope_module(row, mentor_id=await mentor_restriction(interaction, db))
     await _reply_with_scope(interaction, scope)
 
 
@@ -101,6 +104,9 @@ async def nps_mentor(interaction: discord.Interaction, mentor: str) -> None:
         row = await repo.find_mentor(db, mentor)
         if row is None:
             raise CommandError(f"No mentor matches `{mentor}`.")
+        restriction = await mentor_restriction(interaction, db)
+        if restriction is not None and row.id != restriction:
+            raise CommandError(f"You can only view your own NPS, not **{row.display_name}**'s.")
         scope = repo.scope_mentor(row)
     await _reply_with_scope(interaction, scope)
 
@@ -120,4 +126,6 @@ async def nps_range(interaction: discord.Interaction, start: str, end: str) -> N
     # A bare date means "the whole of that day".
     if end_at.hour == 0 and end_at.minute == 0 and end_at.second == 0:
         end_at = end_at.replace(hour=23, minute=59, second=59)
-    await _reply_with_scope(interaction, repo.scope_range(start_at, end_at))
+    async with bot.database.session() as db:
+        restriction = await mentor_restriction(interaction, db)
+    await _reply_with_scope(interaction, repo.scope_range(start_at, end_at, mentor_id=restriction))

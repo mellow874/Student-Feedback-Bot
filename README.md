@@ -41,7 +41,7 @@ aggregates to go stale.
 | Path | Responsibility |
 | --- | --- |
 | `src/feedback_bot/analytics/` | **Pure** NPS and summary maths — no Discord, no DB |
-| `src/feedback_bot/validation.py`, `permissions.py`, `hashing.py`, `exporting.py`, `timeutils.py` | Other pure modules (parsing, role rules, the student hash, CSV) |
+| `src/feedback_bot/validation.py`, `permissions.py`, `hashing.py`, `exporting.py`, `timeutils.py`, `scheduling.py` | Other pure modules (parsing, role rules, the student hash, CSV, recurrence maths) |
 | `src/feedback_bot/db/` | Models, engine, and every query |
 | `src/feedback_bot/services/` | Submission rules, session lifecycle, report assembly |
 | `src/feedback_bot/bot/` | Client, slash commands, button/modal, embeds, DM delivery |
@@ -130,7 +130,8 @@ than waiting on global propagation.
 | `STUDENT_FALLBACK_CHANNEL_ID` | no | `MENTORS_CHANNEL_ID` | Where students with closed DMs are prompted |
 | `FEEDBACK_WINDOW_HOURS` | no | `48` | How long a feedback window stays open |
 | `MIN_AGGREGATE_COUNT` | no | `3` | Counts below this are shown as `<3` in anonymous sessions |
-| `TIMEZONE` | no | `Africa/Johannesburg` | Interpretation of `end-time` options and the scheduler clock |
+| `TIMEZONE` | no | `Africa/Johannesburg` | Interpretation of `end-time` options, timetable times and the scheduler clock |
+| `TIMETABLE_HORIZON_HOURS` | no | `24` | How far ahead timetabled classes become real sessions |
 | `SCHEDULER_INTERVAL_SECONDS` | no | `60` | How often the open/close sweeps run |
 | `LOG_LEVEL` / `LOG_JSON` | no | `INFO` / `true` | structlog output |
 
@@ -151,6 +152,7 @@ which posts publicly to the mentors channel.
 | `/session create title module cohort mentor end-time [anonymous]` | Schedules a session. `end-time` is `YYYY-MM-DD HH:MM` in academy time. Feedback opens automatically when that time passes. |
 | `/session end [session]` | Ends the session now: opens the window and DMs every active student. Defaults to your most recent `OPEN`/`SCHEDULED` session. |
 | `/session close [session]` | Closes the window early and shows you the summary. Defaults to your most recent `OPEN` session. |
+| `/schedule list [cohort]` | The weekly timetable (your own classes; admins see all). |
 | `/feedback recent [session] [limit]` | The latest responses with ratings and comments (names only for identified sessions). |
 | `/nps session <session>` | NPS for one session. |
 | `/nps cohort <cohort>` | NPS across every session of a cohort. |
@@ -170,6 +172,8 @@ which posts publicly to the mentors channel.
 | `/admin unenrol <user>` | Deactivate a student's enrolment. Past feedback is kept. |
 | `/admin privacy <session> anonymous\|identified` | Switch a session's privacy mode. **Refused once the session has responses.** |
 | `/admin export <cohort>` | CSV attachment of every response in the cohort. |
+| `/schedule add <cohort> <module> <mentor> <days> <start-time> [duration] [title] [anonymous]` | Timetable a weekly class, e.g. `days:mon,tue,thu start-time:10:00`. One rule per day; sessions are then created automatically. |
+| `/schedule remove <schedule>` | Stop a weekly class being scheduled. Sessions already created are untouched. |
 
 Cohort, module, mentor and session options all autocomplete, so nobody has to
 memorise IDs.
@@ -177,6 +181,40 @@ memorise IDs.
 Summaries show: response count, response rate (responses ÷ enrolled), NPS,
 promoter/passive/detractor split, the 0–10 histogram, and the five most recent
 comments.
+
+## The weekly timetable
+
+Melsoft's cohorts attend on a repeating schedule -- `2026-cs-jan` on Mondays,
+Tuesdays and Thursdays at 10:00; `2026-cs-apr` the same days at 11:00. Creating
+a session by hand for each of those is the difference between "zero manual
+effort" and "thirty slash commands a week", so classes are timetabled once:
+
+```
+/schedule add cohort:2026-cs-jan module:Week 1 mentor:Mentor A days:mon,tue,thu start-time:10:00
+```
+
+Every scheduler tick materialises any timetabled class ending within
+`TIMETABLE_HORIZON_HOURS` (default 24) into a real session. From there it
+behaves exactly like a hand-made one: the window opens when the class ends,
+students are DM'd, and the summary lands in the mentors channel.
+
+* **Running the sweep repeatedly is safe.** `UNIQUE (recurring_class_id,
+  scheduled_end)` means a timeslot can only ever be materialised once.
+* **A short outage is forgiven.** The sweep also looks 12 hours backwards, so a
+  class that ended while the bot was restarting still collects feedback.
+* **Removing a rule** stops future sessions; sessions already created stay.
+* Times are interpreted in `TIMEZONE`, and each rule covers one weekday --
+  `days:mon,tue,thu` creates three.
+
+## Who sees what
+
+* **Mentors see their own teaching.** Every session command, every `/nps`
+  scope, `/feedback recent`, `/report session` and even the autocomplete
+  suggestions are filtered to sessions that mentor ran. Asking for another
+  mentor's session is refused by name.
+* **Admins see the whole academy**, unfiltered.
+* A mentor querying a cohort they do not teach gets "n/a", not someone else's
+  numbers.
 
 ## Privacy
 
@@ -218,7 +256,7 @@ Without them, placeholder IDs are used and the delivery step logs DM failures
 ## Tests
 
 ```bash
-uv run pytest                    # unit suite: 196 tests, no services required
+uv run pytest                    # unit suite: 243 tests, no services required
 uv run pytest -m "not integration"   # same thing, explicitly
 ```
 
@@ -329,8 +367,14 @@ Decisions taken while building this, none of which contradict the brief:
     makes results visible "within minutes" with zero manual effort. If that
     channel is unset, `/report session` returns the embed to the caller instead
     of failing.
-13. **`session_status` is stored as `VARCHAR` + `CHECK`**, not a native
+13. **A course is a naming convention, not an entity.** Cohorts are named
+    `2026-cs-jan` the way the Discord channels are, so "all of Cybersecurity"
+    means rolling its cohorts up by hand. Adding a `Course` entity would make
+    `/nps course` possible and stop modules being duplicated across intakes.
+14. **A student has one active enrolment.** Enrolling someone into a second
+    cohort deactivates the first, which matches students taking one course.
+15. **`session_status` is stored as `VARCHAR` + `CHECK`**, not a native
     PostgreSQL enum, so adding a status later is an ordinary migration.
-14. **CSV is UTF-8 with BOM** so Excel opens accented names correctly.
-15. **The hash includes field separators** (`session:user:secret`) so that
+16. **CSV is UTF-8 with BOM** so Excel opens accented names correctly.
+17. **The hash includes field separators** (`session:user:secret`) so that
     session 11/user 2 cannot collide with session 1/user 12.

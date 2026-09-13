@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, cast
 
 from sqlalchemy import CursorResult, Select, func, select, update
@@ -22,11 +22,13 @@ from feedback_bot.db.models import (
     FeedbackResponse,
     Mentor,
     Module,
+    RecurringClass,
     Session,
     SessionStatus,
     Student,
 )
 from feedback_bot.exporting import ExportRow
+from feedback_bot.timeutils import ensure_aware
 
 AUTOCOMPLETE_LIMIT = 25
 
@@ -277,6 +279,7 @@ async def create_session(
     cohort_id: int,
     scheduled_end: datetime,
     anonymous: bool = False,
+    recurring_class_id: int | None = None,
 ) -> Session:
     training = Session(
         title=title,
@@ -285,10 +288,17 @@ async def create_session(
         cohort_id=cohort_id,
         scheduled_end=scheduled_end,
         anonymous=anonymous,
+        recurring_class_id=recurring_class_id,
         status=SessionStatus.SCHEDULED,
     )
     session.add(training)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        # (recurring_class_id, scheduled_end) is unique: this timeslot has
+        # already been materialised by another sweep.
+        await session.rollback()
+        raise DuplicateRecordError("That class has already been scheduled.") from exc
     await session.refresh(training, ["module", "mentor", "cohort"])
     return training
 
@@ -465,25 +475,35 @@ class Scope:
     anonymous: bool = False
 
 
-def scope_session(training: Session) -> Scope:
+def _restricted(stmt: Select[tuple[int]], mentor_id: int | None) -> Select[tuple[int]]:
+    """Narrow a scope to one mentor's own sessions.
+
+    ``mentor_id=None`` means unrestricted, which is what admins get.
+    """
+    if mentor_id is None:
+        return stmt
+    return stmt.where(Session.mentor_id == mentor_id)
+
+
+def scope_session(training: Session, *, mentor_id: int | None = None) -> Scope:
     return Scope(
         label=f"{training.title} (#{training.id})",
-        stmt=select(Session.id).where(Session.id == training.id),
+        stmt=_restricted(select(Session.id).where(Session.id == training.id), mentor_id),
         anonymous=training.anonymous,
     )
 
 
-def scope_cohort(cohort: Cohort) -> Scope:
+def scope_cohort(cohort: Cohort, *, mentor_id: int | None = None) -> Scope:
     return Scope(
         label=f"Cohort: {cohort.name}",
-        stmt=select(Session.id).where(Session.cohort_id == cohort.id),
+        stmt=_restricted(select(Session.id).where(Session.cohort_id == cohort.id), mentor_id),
     )
 
 
-def scope_module(module: Module) -> Scope:
+def scope_module(module: Module, *, mentor_id: int | None = None) -> Scope:
     return Scope(
         label=f"Module: {module.name}",
-        stmt=select(Session.id).where(Session.module_id == module.id),
+        stmt=_restricted(select(Session.id).where(Session.module_id == module.id), mentor_id),
     )
 
 
@@ -494,10 +514,13 @@ def scope_mentor(mentor: Mentor) -> Scope:
     )
 
 
-def scope_range(start: datetime, end: datetime) -> Scope:
+def scope_range(start: datetime, end: datetime, *, mentor_id: int | None = None) -> Scope:
     return Scope(
         label=f"{start:%Y-%m-%d} to {end:%Y-%m-%d}",
-        stmt=select(Session.id).where(Session.scheduled_end >= start, Session.scheduled_end <= end),
+        stmt=_restricted(
+            select(Session.id).where(Session.scheduled_end >= start, Session.scheduled_end <= end),
+            mentor_id,
+        ),
     )
 
 
@@ -657,3 +680,104 @@ async def export_rows_for_cohort(session: AsyncSession, *, cohort_id: int) -> Se
         )
         for row in rows
     ]
+
+
+# --------------------------------------------------------------------------- #
+# Recurring classes (the timetable)
+# --------------------------------------------------------------------------- #
+async def create_recurring_class(
+    session: AsyncSession,
+    *,
+    title: str,
+    cohort_id: int,
+    module_id: int,
+    mentor_id: int,
+    weekday: int,
+    start_time: time,
+    duration_minutes: int = 60,
+    anonymous: bool = False,
+) -> RecurringClass:
+    rule = RecurringClass(
+        title=title,
+        cohort_id=cohort_id,
+        module_id=module_id,
+        mentor_id=mentor_id,
+        weekday=weekday,
+        start_time=start_time,
+        duration_minutes=duration_minutes,
+        anonymous=anonymous,
+    )
+    session.add(rule)
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise DuplicateRecordError(
+            "That cohort already has this module timetabled at that day and time."
+        ) from exc
+    await session.refresh(rule, ["cohort", "module", "mentor"])
+    return rule
+
+
+async def get_recurring_class(session: AsyncSession, rule_id: int) -> RecurringClass | None:
+    return await session.get(RecurringClass, rule_id)
+
+
+async def list_recurring_classes(
+    session: AsyncSession,
+    *,
+    cohort_id: int | None = None,
+    mentor_id: int | None = None,
+    active_only: bool = True,
+) -> Sequence[RecurringClass]:
+    stmt = select(RecurringClass).order_by(
+        RecurringClass.weekday, RecurringClass.start_time, RecurringClass.id
+    )
+    if active_only:
+        stmt = stmt.where(RecurringClass.active.is_(True))
+    if cohort_id is not None:
+        stmt = stmt.where(RecurringClass.cohort_id == cohort_id)
+    if mentor_id is not None:
+        stmt = stmt.where(RecurringClass.mentor_id == mentor_id)
+    return (await session.scalars(stmt)).all()
+
+
+async def search_recurring_classes(
+    session: AsyncSession, term: str, *, mentor_id: int | None = None
+) -> Sequence[RecurringClass]:
+    stmt = (
+        select(RecurringClass)
+        .where(RecurringClass.active.is_(True))
+        .order_by(RecurringClass.weekday, RecurringClass.start_time)
+        .limit(AUTOCOMPLETE_LIMIT)
+    )
+    if term:
+        stmt = stmt.where(RecurringClass.title.ilike(f"%{term}%"))
+    if mentor_id is not None:
+        stmt = stmt.where(RecurringClass.mentor_id == mentor_id)
+    return (await session.scalars(stmt)).all()
+
+
+async def deactivate_recurring_class(session: AsyncSession, *, rule_id: int) -> bool:
+    """Stop materialising a class. Sessions already created are untouched."""
+    result = cast(
+        "CursorResult[Any]",
+        await session.execute(
+            update(RecurringClass)
+            .where(RecurringClass.id == rule_id, RecurringClass.active.is_(True))
+            .values(active=False)
+        ),
+    )
+    return bool(result.rowcount)
+
+
+async def materialised_ends(
+    session: AsyncSession, *, rule_id: int, after: datetime, until: datetime
+) -> set[datetime]:
+    """Timeslots for this rule that already exist, so they are not re-created."""
+    stmt = select(Session.scheduled_end).where(
+        Session.recurring_class_id == rule_id,
+        Session.scheduled_end >= after,
+        Session.scheduled_end <= until,
+    )
+    return {ensure_aware(value) for value in (await session.scalars(stmt)).all()}
