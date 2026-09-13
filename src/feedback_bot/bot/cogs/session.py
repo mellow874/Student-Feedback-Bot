@@ -73,7 +73,7 @@ async def _resolve_target(
     cohort="Cohort attending",
     mentor="Mentor running the session",
     end_time="When the session ends (YYYY-MM-DD HH:MM, academy time)",
-    anonymous="Collect feedback anonymously (default: no)",
+    anonymous="Collect feedback anonymously (defaults to the academy setting)",
 )
 @app_commands.rename(end_time="end-time")
 @app_commands.autocomplete(
@@ -87,10 +87,13 @@ async def session_create(
     cohort: str,
     mentor: str,
     end_time: str,
-    anonymous: bool = False,
+    anonymous: bool | None = None,
 ) -> None:
     bot = bot_of(interaction)
     await interaction.response.defer(ephemeral=True, thinking=True)
+
+    # Unset means "use the academy default", which is anonymous.
+    is_anonymous = bot.settings.default_anonymous if anonymous is None else anonymous
 
     clean = clean_title(title, field="Title")
     scheduled_end = parse_datetime(end_time, bot.settings.tz)
@@ -115,7 +118,7 @@ async def session_create(
             mentor_id=mentor_row.id,
             cohort_id=cohort_row.id,
             scheduled_end=scheduled_end,
-            anonymous=anonymous,
+            anonymous=is_anonymous,
         )
         enrolled = await repo.count_active_students(db, cohort_id=cohort_row.id)
         session_id = training.id
@@ -124,7 +127,7 @@ async def session_create(
         "session.created",
         session_id=session_id,
         title=clean,
-        anonymous=anonymous,
+        anonymous=is_anonymous,
         created_by=interaction.user.id,
     )
     await respond(
@@ -134,7 +137,7 @@ async def session_create(
         f"({enrolled} active student(s)) | Mentor: **{mentor_row.display_name}**\n"
         f"Ends {discord.utils.format_dt(scheduled_end, 'f')} "
         f"({discord.utils.format_dt(scheduled_end, 'R')}) - feedback opens automatically then"
-        + (" - **anonymous**" if anonymous else "")
+        + (" - **anonymous**" if is_anonymous else " - **identified**")
         + f"\nFeedback closes {bot.settings.feedback_window_hours}h after opening.",
     )
 

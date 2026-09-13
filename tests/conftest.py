@@ -122,6 +122,7 @@ def make_settings(**overrides) -> SimpleNamespace:
         "hash_secret": SimpleNamespace(get_secret_value=lambda: SECRET),
         "feedback_window_hours": WINDOW_HOURS,
         "min_aggregate_count": 3,
+        "default_anonymous": True,
         "mentors_channel_id": MENTORS_CHANNEL_ID,
         "student_fallback_channel_id": None,
         "fallback_channel_id": MENTORS_CHANNEL_ID,

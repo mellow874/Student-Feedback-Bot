@@ -130,6 +130,7 @@ than waiting on global propagation.
 | `STUDENT_FALLBACK_CHANNEL_ID` | no | `MENTORS_CHANNEL_ID` | Where students with closed DMs are prompted |
 | `FEEDBACK_WINDOW_HOURS` | no | `48` | How long a feedback window stays open |
 | `MIN_AGGREGATE_COUNT` | no | `3` | Counts below this are shown as `<3` in anonymous sessions |
+| `DEFAULT_ANONYMOUS` | no | `true` | Whether new sessions and timetabled classes are anonymous unless told otherwise |
 | `TIMEZONE` | no | `Africa/Johannesburg` | Interpretation of `end-time` options, timetable times and the scheduler clock |
 | `TIMETABLE_HORIZON_HOURS` | no | `24` | How far ahead timetabled classes become real sessions |
 | `SCHEDULER_INTERVAL_SECONDS` | no | `60` | How often the open/close sweeps run |
@@ -218,6 +219,10 @@ students are DM'd, and the summary lands in the mentors channel.
 
 ## Privacy
 
+* **Feedback is anonymous by default.** `/session create` and `/schedule add`
+  both fall back to `DEFAULT_ANONYMOUS` (true), so nobody has to remember to
+  ask for it. Passing `anonymous:False` opts a single session or class into
+  identified feedback deliberately.
 * **Anonymous sessions** never store `student_id` — only the hash exists. The
   hash is `sha256("<session_id>:<discord_user_id>:<HASH_SECRET>")`, so it cannot
   be linked back to a student without the server secret.
@@ -256,7 +261,7 @@ Without them, placeholder IDs are used and the delivery step logs DM failures
 ## Tests
 
 ```bash
-uv run pytest                    # unit suite: 243 tests, no services required
+uv run pytest                    # unit suite: 248 tests, no services required
 uv run pytest -m "not integration"   # same thing, explicitly
 ```
 
@@ -356,25 +361,27 @@ Decisions taken while building this, none of which contradict the brief:
    whole days and includes both endpoints.
 8. **The guild owner is treated as an admin**, so the server can be bootstrapped
    before the role IDs are configured correctly.
-9. **Masking applies to counts of 1 and 2** in anonymous sessions (shown `<3`);
+9. **Anonymous is the default**, set by `DEFAULT_ANONYMOUS`. Identified
+    feedback is an explicit, per-session choice rather than the fallback.
+10. **Masking applies to counts of 1 and 2** in anonymous sessions (shown `<3`);
    a count of zero reveals nothing and is shown as `0`.
-10. **Only enrolled, active students may submit.** Anyone else gets a clear
+11. **Only enrolled, active students may submit.** Anyone else gets a clear
     ephemeral message pointing them at an admin.
-11. **Privacy mode locks on first response**, in either direction — flipping it
+12. **Privacy mode locks on first response**, in either direction — flipping it
     later would either expose students who answered anonymously or discard
     identities already collected.
-12. **Auto-close publishes the report** to `MENTORS_CHANNEL_ID`, which is what
+13. **Auto-close publishes the report** to `MENTORS_CHANNEL_ID`, which is what
     makes results visible "within minutes" with zero manual effort. If that
     channel is unset, `/report session` returns the embed to the caller instead
     of failing.
-13. **A course is a naming convention, not an entity.** Cohorts are named
+14. **A course is a naming convention, not an entity.** Cohorts are named
     `2026-cs-jan` the way the Discord channels are, so "all of Cybersecurity"
     means rolling its cohorts up by hand. Adding a `Course` entity would make
     `/nps course` possible and stop modules being duplicated across intakes.
-14. **A student has one active enrolment.** Enrolling someone into a second
+15. **A student has one active enrolment.** Enrolling someone into a second
     cohort deactivates the first, which matches students taking one course.
-15. **`session_status` is stored as `VARCHAR` + `CHECK`**, not a native
+16. **`session_status` is stored as `VARCHAR` + `CHECK`**, not a native
     PostgreSQL enum, so adding a status later is an ordinary migration.
-16. **CSV is UTF-8 with BOM** so Excel opens accented names correctly.
-17. **The hash includes field separators** (`session:user:secret`) so that
+17. **CSV is UTF-8 with BOM** so Excel opens accented names correctly.
+18. **The hash includes field separators** (`session:user:secret`) so that
     session 11/user 2 cannot collide with session 1/user 12.

@@ -350,3 +350,37 @@ async def test_admin_export_with_nothing_to_export(fake_bot, seeded):
     interaction = make_interaction(fake_bot)
     await admin.admin_export.callback(interaction, cohort=str(seeded.cohort_id))
     assert "no feedback to export yet" in text_of(interaction)
+
+
+async def test_sessions_are_anonymous_by_default(database, fake_bot, seeded, mentor_interaction):
+    """Nobody has to remember to tick the box; identified is the exception."""
+    await session_cog.session_create.callback(
+        mentor_interaction,
+        title="Default privacy",
+        module=str(seeded.module_id),
+        cohort=str(seeded.cohort_id),
+        mentor=str(seeded.mentor_id),
+        end_time="2026-09-20 17:00",
+    )
+    assert "anonymous" in text_of(mentor_interaction)
+    async with database.session() as db:
+        found = await repo.find_session(db, "Default privacy")
+    assert found.anonymous is True
+
+
+async def test_a_session_can_be_created_identified_on_purpose(
+    database, fake_bot, seeded, mentor_interaction
+):
+    await session_cog.session_create.callback(
+        mentor_interaction,
+        title="Named on purpose",
+        module=str(seeded.module_id),
+        cohort=str(seeded.cohort_id),
+        mentor=str(seeded.mentor_id),
+        end_time="2026-09-20 17:00",
+        anonymous=False,
+    )
+    assert "identified" in text_of(mentor_interaction)
+    async with database.session() as db:
+        found = await repo.find_session(db, "Named on purpose")
+    assert found.anonymous is False

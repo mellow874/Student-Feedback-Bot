@@ -52,7 +52,7 @@ schedule_group = app_commands.Group(
     start_time="Local start time, 24-hour, e.g. 10:00",
     duration="Class length in minutes (default 60)",
     title="Session title (defaults to the module name)",
-    anonymous="Collect this class's feedback anonymously",
+    anonymous="Collect this class's feedback anonymously (defaults to the academy setting)",
 )
 @app_commands.rename(start_time="start-time")
 @app_commands.autocomplete(
@@ -68,10 +68,12 @@ async def schedule_add(
     start_time: str,
     duration: app_commands.Range[int, 1, 720] = DEFAULT_DURATION_MINUTES,
     title: str | None = None,
-    anonymous: bool = False,
+    anonymous: bool | None = None,
 ) -> None:
     bot = bot_of(interaction)
     await interaction.response.defer(ephemeral=True, thinking=True)
+
+    is_anonymous = bot.settings.default_anonymous if anonymous is None else anonymous
 
     weekdays = parse_weekdays(days)
     at = parse_time_of_day(start_time)
@@ -112,7 +114,7 @@ async def schedule_add(
                     weekday=weekday,
                     start_time=at,
                     duration_minutes=minutes,
-                    anonymous=anonymous,
+                    anonymous=is_anonymous,
                 )
             except repo.DuplicateRecordError:
                 skipped.append(weekday)
@@ -140,7 +142,7 @@ async def schedule_add(
         f"Timetabled **{base_title}** for **{cohort_name}**\n"
         f"Module: **{module_name}** | Mentor: **{mentor_name}**\n"
         f"{format_weekdays(created)} at **{at:%H:%M}** for {minutes} minutes"
-        + (" | **anonymous**" if anonymous else "")
+        + (" | **anonymous**" if is_anonymous else " | **identified**")
         + f"\nFirst feedback window opens {discord.utils.format_dt(next_end, 'R')} "
         f"({discord.utils.format_dt(next_end, 'f')}) - automatically."
     )

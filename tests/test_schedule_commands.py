@@ -127,3 +127,28 @@ async def test_removing_a_class_stops_it_being_listed(database, seeded, fake_bot
 async def test_removing_something_that_does_not_exist(fake_bot, seeded):
     with pytest.raises(CommandError, match="No timetabled class matches"):
         await schedule.schedule_remove.callback(make_interaction(fake_bot), schedule="4242")
+
+
+async def test_classes_are_anonymous_by_default(database, seeded, fake_bot):
+    """Melsoft's policy: mentors never see who said what unless asked for."""
+    await add(make_interaction(fake_bot), seeded, days="mon")
+    async with database.session() as db:
+        [rule] = await repo.list_recurring_classes(db)
+    assert rule.anonymous is True
+
+
+async def test_the_default_follows_the_academy_setting(database, seeded, fake_bot, fake_settings):
+    fake_settings.default_anonymous = False
+    await add(make_interaction(fake_bot), seeded, days="tue")
+    async with database.session() as db:
+        [rule] = await repo.list_recurring_classes(db)
+    assert rule.anonymous is False
+
+
+async def test_a_class_can_still_be_made_identified_explicitly(database, seeded, fake_bot):
+    interaction = make_interaction(fake_bot)
+    await add(interaction, seeded, days="wed", anonymous=False)
+    assert "identified" in text_of(interaction)
+    async with database.session() as db:
+        [rule] = await repo.list_recurring_classes(db)
+    assert rule.anonymous is False
